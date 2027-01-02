@@ -1,33 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { BillsTab } from './BillsTab';
-import { computeMonth, dateInViewMonth, downloadFile, formatMonthLabel, monthKey } from './calculations';
+import { computeMonth, downloadFile, formatMonthLabel, formatShortDateLabel, localISO, monthKey } from './calculations';
+import { clearSavedFolderHandle, consumePwaSharedSlips, loadFolderHandle, pickSlipFolder, scanFolderForNewSlips } from './folderWatcher';
 import { Header } from './Header';
 import { I18N } from './i18n';
-import { BillModal, IncomeModal, InstallModal, OnboardingTourModal, QuickLogModal, RemindersModal, ResetModal } from './Modals';
+import { BillModal, DatePickerModal, IncomeModal, InstallModal, OnboardingTourModal, QuickLogModal, RemindersModal, ResetModal } from './Modals';
 import { OverviewTab } from './OverviewTab';
 import { getPresetData, loadState, sanitizeState, saveState } from './presets';
 import { ProjectionTab } from './ProjectionTab';
 import { SettingsTab } from './SettingsTab';
-import type { AppSettings, AppState, BillType, EnvelopeId, IncomeFreq, PresetName, TabId, ToastMessage } from './types';
+import { SlipScanModal } from './SlipScanModal';
+import { computeSimpleHash, deduplicateAndMergeTx, inferCategory, parseBankNotification, type ParsedAutoTx } from './slipParser';
+import { isAndroidNative, pushWidgetSummaryToNative, type NativeIngestPayload } from './nativeBridge';
+import type { AppSettings, AppState, BillType, CategoryId, IncomeFreq, TabId, ToastMessage, TransactionItem, TxType } from './types';
 import { ToastContainer } from './ui';
 
 const ROUTE_MAP: Record<TabId, string> = {
   overview: '#/home',
   bills: '#/bills',
-  projection: '#/plan',
+  projection: '#/summary',
   settings: '#/settings',
 };
 
 const HASH_TO_TAB: Record<string, TabId> = {
   '#/home': 'overview',
   '#/bills': 'bills',
+  '#/summary': 'projection',
   '#/plan': 'projection',
   '#/settings': 'settings',
 };
 
 export const MaewKwakApp: React.FC = () => {
   const [state, setState] = useState<AppState>(() => getPresetData('worker'));
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
   const [hydrated, setHydrated] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -37,12 +44,21 @@ export const MaewKwakApp: React.FC = () => {
   const [tourOpen, setTourOpen] = useState(false);
   const [tourAllowPreset, setTourAllowPreset] = useState(false);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
-  const [quickLogEnv, setQuickLogEnv] = useState<EnvelopeId>('essentials');
+  const [quickLogType, setQuickLogType] = useState<TxType>('expense');
+  const [quickLogCat, setQuickLogCat] = useState<CategoryId | undefined>(undefined);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [incomeModalOpen, setIncomeModalOpen] = useState(false);
+  const [editingIncomeId, setEditingIncomeId] = useState<string | null>(null);
   const [billModalOpen, setBillModalOpen] = useState(false);
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [slipScanOpen, setSlipScanOpen] = useState(false);
+  const [queuedSlipFiles, setQueuedSlipFiles] = useState<File[]>([]);
+  const [watchedFolderName, setWatchedFolderName] = useState<string | null>(null);
+  const folderHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const folderScanningRef = useRef(false);
+  const [selectedDate, setSelectedDate] = useState<string>(() => localISO(new Date()));
   const [installOpen, setInstallOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const deferredPromptRef = useRef<{ prompt: () => Promise<void>; userChoice: Promise<unknown> } | null>(null);
@@ -98,6 +114,8 @@ export const MaewKwakApp: React.FC = () => {
       setIncomeModalOpen(false);
       setBillModalOpen(false);
       setRemindersOpen(false);
+      setCalendarOpen(false);
+      setSlipScanOpen(false);
       setInstallOpen(false);
       setResetOpen(false);
       if (!tourAllowPreset) setTourOpen(false);
@@ -140,13 +158,14 @@ export const MaewKwakApp: React.FC = () => {
     }
   }, []);
 
-  const month = useMemo(() => computeMonth(state, state.viewYear, state.viewMonth), [state]);
-  const monthLabel = formatMonthLabel(state.viewYear, state.viewMonth, state.lang);
+  const month = useMemo(() => computeMonth(state, state.viewYear, state.viewMonth, selectedDate), [state, selectedDate]);
+  const shortDateLabel = formatShortDateLabel(selectedDate, state.viewYear, state.viewMonth, state.lang);
   const now = new Date();
   const isCurrentMonth = state.viewYear === now.getFullYear() && state.viewMonth === now.getMonth();
   const hasActiveReminders = state.reminders.some((r) => r.enabled);
 
   const editingTx = useMemo(() => (editingTxId ? state.transactions.find((x) => x.id === editingTxId) || null : null), [editingTxId, state.transactions]);
+  const editingIncome = useMemo(() => (editingIncomeId ? state.incomes.find((x) => x.id === editingIncomeId) || null : null), [editingIncomeId, state.incomes]);
   const editingBill = useMemo(() => (editingBillId ? state.bills.find((x) => x.id === editingBillId) || null : null), [editingBillId, state.bills]);
 
   const sendNotification = useCallback(
@@ -164,17 +183,229 @@ export const MaewKwakApp: React.FC = () => {
     [pushToast]
   );
 
+  const commitAutoTx = useCallback((parsed: ParsedAutoTx): 'insert' | 'merge' | 'duplicate' => {
+    const prev = stateRef.current;
+    const mk = parsed.date.slice(0, 7);
+    const incoming: TransactionItem = {
+      id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      monthKey: mk,
+      type: parsed.type,
+      category: parsed.category,
+      title: parsed.title,
+      amount: parsed.amount || 0,
+      date: parsed.date,
+      timestamp: parsed.timestamp,
+      source: parsed.source,
+      slipHash: parsed.slipHash,
+      counterparty: parsed.counterparty,
+    };
+    const res = deduplicateAndMergeTx(prev.transactions, incoming);
+    if (res.action === 'duplicate') return 'duplicate';
+    const nextMem = { ...(prev.merchantCategories || {}) };
+    if (parsed.counterparty && parsed.category !== 'other') {
+      nextMem[parsed.counterparty.trim().toLowerCase()] = parsed.category;
+    }
+    const nextState: AppState = { ...prev, transactions: res.transactions, merchantCategories: nextMem };
+    stateRef.current = nextState;
+    setState(nextState);
+    return res.action;
+  }, []);
+
+  // Sync summary to Android Home Screen Widgets whenever balance/budget changes
+  useEffect(() => {
+    if (!hydrated) return;
+    pushWidgetSummaryToNative({
+      dailyBudget: month.dailyBudget,
+      todaySpent: month.todaySpent,
+      dailyRemaining: month.dailyRemaining,
+      totalIncome: month.totalIncome,
+      totalExpense: month.totalExpense,
+      balance: month.balance,
+      monthLabel: formatMonthLabel(state.viewYear, state.viewMonth, state.lang),
+      updatedAt: Date.now(),
+    });
+  }, [hydrated, month, state.viewYear, state.viewMonth, state.lang]);
+
+  // Global Android Native JS Bridge + PWA Share Target + Web Folder Watcher + Ctrl+V Slip Image Paste
+  useEffect(() => {
+    if (!hydrated) return;
+
+    const ingestPayloads = (input: NativeIngestPayload | NativeIngestPayload[]) => {
+      const list = Array.isArray(input) ? input : [input];
+      let inserted = 0;
+      let merged = 0;
+      let duplicates = 0;
+
+      list.forEach((item) => {
+        let parsed: ParsedAutoTx | null = null;
+        if (item.source === 'notification' && item.body && !item.amount) {
+          parsed = parseBankNotification(item.title || '', item.body, item.timestamp || Date.now(), stateRef.current.merchantCategories);
+        } else if (item.amount && item.amount > 0) {
+          const type: TxType = item.type === 'income' ? 'income' : 'expense';
+          const ts = item.timestamp || Date.now();
+          const date = item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : localISO(new Date(ts));
+          const category = item.category || inferCategory(`${item.title || ''} ${item.rawText || ''}`, type, item.counterparty, stateRef.current.merchantCategories);
+          parsed = {
+            type,
+            amount: item.amount,
+            date,
+            timestamp: ts,
+            title: item.title || item.counterparty || (type === 'income' ? 'เงินเข้าบัญชี' : 'จ่ายผ่านธนาคาร'),
+            counterparty: item.counterparty,
+            category,
+            source: item.source || 'notification',
+            slipHash: item.slipHash || computeSimpleHash(`${type}|${item.amount}|${date}|${item.title || ''}`),
+            rawText: item.rawText || '',
+          };
+        }
+        if (!parsed || !parsed.amount) return;
+        const res = commitAutoTx(parsed);
+        if (res === 'insert') inserted++;
+        else if (res === 'merge') merged++;
+        else duplicates++;
+      });
+
+      if (inserted > 0 || merged > 0) {
+        pushToast(
+          stateRef.current.lang === 'en'
+            ? `Auto-logged ${inserted + merged} item(s)`
+            : `จดอัตโนมัติ ${inserted + merged} รายการแล้ว`
+        );
+      }
+      return { inserted, merged, duplicates };
+    };
+
+    window.__maewkwakIngest = ingestPayloads;
+
+    // Receive shared slip image from Android ACTION_SEND / SlipFolderScanWorker
+    window.__maewkwakReceiveSharedImage = (base64DataUrl: string, filename = 'shared_slip.jpg') => {
+      try {
+        const parts = base64DataUrl.split(',');
+        const mime = parts[0]?.match(/:(.*?);/)?.[1] || 'image/jpeg';
+        const bin = atob(parts[1] || parts[0]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const file = new File([bytes], filename, { type: mime });
+        setQueuedSlipFiles((prev) => [...prev, file]);
+        setSlipScanOpen(true);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Consume PWA Share Target cached slips (/?shared=1)
+    void consumePwaSharedSlips().then((sharedFiles) => {
+      if (sharedFiles.length > 0) {
+        setQueuedSlipFiles((prev) => [...prev, ...sharedFiles]);
+        setSlipScanOpen(true);
+        if (window.location.search.includes('shared=1')) {
+          window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+        }
+      }
+    });
+
+    // Restore saved Web or Android slip folder name
+    if (isAndroidNative()) {
+      const nativeDir = window.MaewKwakNative?.getSlipFolderName?.();
+      if (nativeDir) setWatchedFolderName(nativeDir);
+    } else {
+      void loadFolderHandle().then((h) => {
+        if (h) {
+          folderHandleRef.current = h;
+          setWatchedFolderName(h.name);
+        }
+      });
+    }
+
+    // Flush queued background transactions from Android Kotlin on mount & resume
+    const flushNative = () => {
+      if (!window.MaewKwakNative?.flushPendingTransactions) return;
+      try {
+        const raw = window.MaewKwakNative.flushPendingTransactions();
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          ingestPayloads(parsed);
+        }
+      } catch {
+        // ignore malformed bridge payload
+      }
+    };
+    flushNative();
+
+    // Web Folder Watcher polling (every 5s when tab visible & folder linked)
+    const pollWebFolder = async () => {
+      const h = folderHandleRef.current;
+      if (!h || document.hidden || folderScanningRef.current) return;
+      folderScanningRef.current = true;
+      try {
+        const { files } = await scanFolderForNewSlips(h, false);
+        if (files.length > 0) {
+          setQueuedSlipFiles((prev) => [...prev, ...files]);
+          setSlipScanOpen(true);
+        }
+      } catch {
+        // ignore permission prompt errors during background poll
+      } finally {
+        folderScanningRef.current = false;
+      }
+    };
+    const folderTimer = !isAndroidNative() ? setInterval(() => void pollWebFolder(), 5000) : null;
+
+    const onVisFlush = () => {
+      if (!document.hidden) {
+        flushNative();
+        if (!isAndroidNative()) void pollWebFolder();
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imgs: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) imgs.push(file);
+        }
+      }
+      if (imgs.length > 0) {
+        setQueuedSlipFiles((prev) => [...prev, ...imgs]);
+        setSlipScanOpen(true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisFlush);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      if (folderTimer) clearInterval(folderTimer);
+      document.removeEventListener('visibilitychange', onVisFlush);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [hydrated, commitAutoTx, pushToast]);
+
   // Handlers
   const handleStepMonth = (delta: -1 | 1) => {
     setState((prev) => {
       const d = new Date(prev.viewYear, prev.viewMonth + delta, 1);
+      const today = new Date();
+      const isNow = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth();
+      setSelectedDate(localISO(isNow ? today : d));
       return { ...prev, viewYear: d.getFullYear(), viewMonth: d.getMonth() };
     });
   };
 
+  const handleSelectCalendarDate = (year: number, monthIdx: number, day: number) => {
+    const d = new Date(year, monthIdx, day);
+    setSelectedDate(localISO(d));
+    setState((prev) => ({ ...prev, viewYear: year, viewMonth: monthIdx }));
+    setCalendarOpen(false);
+  };
+
   const handleJumpToday = () => {
     const today = new Date();
-    if (state.viewYear === today.getFullYear() && state.viewMonth === today.getMonth()) return;
+    setSelectedDate(localISO(today));
+    setCalendarOpen(false);
     setState((prev) => ({ ...prev, viewYear: today.getFullYear(), viewMonth: today.getMonth() }));
     pushToast(t.toastToday);
   };
@@ -185,20 +416,23 @@ export const MaewKwakApp: React.FC = () => {
     pushToast(next ? t.privacyHidden : t.privacyShown);
   };
 
-  const handleOpenQuickLog = useCallback((env: EnvelopeId = 'essentials', editId?: string) => {
-    setQuickLogEnv(env);
+  const handleOpenQuickLog = useCallback((type: TxType = 'expense', editId?: string, category?: CategoryId) => {
+    setQuickLogType(type);
+    setQuickLogCat(category);
     setEditingTxId(editId || null);
     setQuickLogOpen(true);
   }, []);
 
-  const handleSubmitQuickLog = (data: { id?: string; envelope: EnvelopeId; title: string; amount: number; date: string }) => {
+  const handleSubmitQuickLog = (data: { id?: string; type: TxType; category: CategoryId; title: string; amount: number; date: string }) => {
     const derivedMk = data.date && /^\d{4}-\d{2}/.test(data.date) ? data.date.slice(0, 7) : monthKey(state.viewYear, state.viewMonth);
     setState((prev) => {
       if (data.id) {
         return {
           ...prev,
           transactions: prev.transactions.map((tx) =>
-            tx.id === data.id ? { id: data.id, monthKey: derivedMk, envelope: data.envelope, title: data.title, amount: data.amount, date: data.date } : tx
+            tx.id === data.id
+              ? { id: data.id, monthKey: derivedMk, type: data.type, category: data.category, title: data.title, amount: data.amount, date: data.date }
+              : tx
           ),
         };
       }
@@ -206,30 +440,12 @@ export const MaewKwakApp: React.FC = () => {
         ...prev,
         transactions: [
           ...prev.transactions,
-          { id: `tx-${Date.now()}`, monthKey: derivedMk, envelope: data.envelope, title: data.title, amount: data.amount, date: data.date },
+          { id: `tx-${Date.now()}`, monthKey: derivedMk, type: data.type, category: data.category, title: data.title, amount: data.amount, date: data.date },
         ],
       };
     });
     setQuickLogOpen(false);
     pushToast(data.id ? t.toastUpdated : t.toastSaved);
-  };
-
-  const handleCommitBigSpend = (title: string, amount: number) => {
-    setState((prev) => ({
-      ...prev,
-      transactions: [
-        ...prev.transactions,
-        {
-          id: `tx-${Date.now()}`,
-          monthKey: monthKey(prev.viewYear, prev.viewMonth),
-          envelope: 'reserve',
-          title,
-          amount,
-          date: dateInViewMonth(prev.viewYear, prev.viewMonth),
-        },
-      ],
-    }));
-    pushToast(t.toastSaved);
   };
 
   const handleDeleteTx = (id: string) => {
@@ -286,16 +502,19 @@ export const MaewKwakApp: React.FC = () => {
     pushToast(state.lang === 'en' ? 'Deleted' : 'ลบแล้ว', snapshot);
   };
 
-  const handleApplyPreset = (preset: PresetName) => {
-    const snapshot = JSON.stringify(state);
-    setState((prev) => ({ ...getPresetData(preset), lang: prev.lang, onboardingDone: true }));
-    pushToast(t.toastPresetChanged, snapshot);
-  };
-
-  const handleAddIncome = (data: { name: string; amount: number; freq: IncomeFreq }) => {
-    setState((prev) => ({ ...prev, incomes: [...prev.incomes, { ...data, id: `inc-${Date.now()}` }] }));
+  const handleSubmitIncome = (data: { id?: string; name: string; amount: number; freq: IncomeFreq }) => {
+    setState((prev) => {
+      if (data.id) {
+        return {
+          ...prev,
+          incomes: prev.incomes.map((inc) => (inc.id === data.id ? { id: data.id, name: data.name, amount: data.amount, freq: data.freq } : inc)),
+        };
+      }
+      return { ...prev, incomes: [...prev.incomes, { id: `inc-${Date.now()}`, name: data.name, amount: data.amount, freq: data.freq }] };
+    });
     setIncomeModalOpen(false);
-    pushToast(t.toastIncomeAdded);
+    setEditingIncomeId(null);
+    pushToast(data.id ? t.toastUpdated : t.toastIncomeAdded);
   };
 
   const handleDeleteIncome = (id: string) => {
@@ -311,14 +530,14 @@ export const MaewKwakApp: React.FC = () => {
 
   const handleExportCsv = () => {
     const lines = [
-      '\uFEFFType,Title,Amount,Date',
-      `Summary,Income,${month.totalIncome.toFixed(2)},${month.mk}`,
-      `Summary,Bills,${month.billsTotal.toFixed(2)},${month.mk}`,
-      `Summary,Reserve,${month.reserveRemaining.toFixed(2)},${month.mk}`,
+      '\uFEFFType,Category,Title,Amount,Date',
+      `Summary,income,Total Income,${month.totalIncome.toFixed(2)},${month.mk}`,
+      `Summary,expense,Total Expenses,${month.totalExpense.toFixed(2)},${month.mk}`,
+      `Summary,balance,Remaining Balance,${month.balance.toFixed(2)},${month.mk}`,
     ];
     state.transactions
       .filter((tx) => tx.monthKey === month.mk)
-      .forEach((tx) => lines.push(`${tx.envelope},"${tx.title.replace(/"/g, '""')}",${tx.amount.toFixed(2)},${tx.date}`));
+      .forEach((tx) => lines.push(`${tx.type},${tx.category},"${tx.title.replace(/"/g, '""')}",${tx.amount.toFixed(2)},${tx.date}`));
     downloadFile(`maewkwak_${month.mk}.csv`, lines.join('\n'), 'text/csv;charset=utf-8;');
     pushToast(t.toastCsvDone);
   };
@@ -333,7 +552,7 @@ export const MaewKwakApp: React.FC = () => {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (!parsed || !parsed.settings) {
+        if (!parsed || typeof parsed !== 'object') {
           pushToast(t.toastJsonInvalid);
           return;
         }
@@ -385,7 +604,7 @@ export const MaewKwakApp: React.FC = () => {
     switchTab('overview');
     setTourAllowPreset(true);
     setTourOpen(true);
-    pushToast(curLang === 'en' ? 'Reset complete' : 'รีเซ็ตเรียบร้อย พร้อมเริ่มใหม่');
+    pushToast(curLang === 'en' ? 'Reset complete' : 'ล้างข้อมูลเรียบร้อย พร้อมเริ่มใหม่');
   };
 
   return (
@@ -394,18 +613,18 @@ export const MaewKwakApp: React.FC = () => {
         <Header
           t={t}
           lang={state.lang}
-          monthLabel={monthLabel}
+          shortDateLabel={shortDateLabel}
+          showDateInHeader={activeTab !== 'overview'}
           isCurrentMonth={isCurrentMonth}
           hasActiveReminders={hasActiveReminders}
           scrollProgress={scrollProgress}
           onPrevMonth={() => handleStepMonth(-1)}
           onNextMonth={() => handleStepMonth(1)}
-          onJumpToday={handleJumpToday}
+          onOpenCalendar={() => setCalendarOpen(true)}
           onOpenTour={() => {
             setTourAllowPreset(false);
             setTourOpen(true);
           }}
-          onToggleLang={() => setState((prev) => ({ ...prev, lang: prev.lang === 'th' ? 'en' : 'th' }))}
           onOpenReminders={() => setRemindersOpen(true)}
           onOpenInstall={() => setInstallOpen(true)}
         />
@@ -415,11 +634,16 @@ export const MaewKwakApp: React.FC = () => {
             <OverviewTab
               state={state}
               month={month}
+              shortDateLabel={shortDateLabel}
+              isCurrentMonth={isCurrentMonth}
               t={t}
               onTogglePrivacy={handleTogglePrivacy}
+              onPrevMonth={() => handleStepMonth(-1)}
+              onNextMonth={() => handleStepMonth(1)}
+              onOpenCalendar={() => setCalendarOpen(true)}
               onSwitchTab={switchTab}
               onOpenQuickLog={handleOpenQuickLog}
-              onCommitBigSpend={handleCommitBigSpend}
+              onOpenSlipScan={() => setSlipScanOpen(true)}
               onDeleteTx={handleDeleteTx}
             />
           )}
@@ -443,6 +667,7 @@ export const MaewKwakApp: React.FC = () => {
           {activeTab === 'projection' && (
             <ProjectionTab
               state={state}
+              month={month}
               t={t}
               onChangeHorizon={(h) => setState((prev) => ({ ...prev, horizon: h }))}
             />
@@ -451,10 +676,59 @@ export const MaewKwakApp: React.FC = () => {
             <SettingsTab
               state={state}
               t={t}
-              onApplyPreset={handleApplyPreset}
-              onOpenAddIncome={() => setIncomeModalOpen(true)}
+              onOpenAddIncome={() => {
+                setEditingIncomeId(null);
+                setIncomeModalOpen(true);
+              }}
+              onEditIncome={(id) => {
+                setEditingIncomeId(id);
+                setIncomeModalOpen(true);
+              }}
               onDeleteIncome={handleDeleteIncome}
               onSaveSettings={handleSaveSettings}
+              onChangeLang={(lang) => setState((prev) => ({ ...prev, lang }))}
+              onOpenSlipScan={() => setSlipScanOpen(true)}
+              watchedFolderName={watchedFolderName}
+              onPickSlipFolder={async () => {
+                if (isAndroidNative()) {
+                  window.MaewKwakNative?.pickSlipFolder?.();
+                  return;
+                }
+                try {
+                  const h = await pickSlipFolder();
+                  if (h) {
+                    folderHandleRef.current = h;
+                    setWatchedFolderName(h.name);
+                    pushToast(state.lang === 'en' ? `Watching ${h.name}` : `เริ่มเฝ้าโฟลเดอร์ ${h.name} แล้ว`);
+                  } else {
+                    pushToast(state.lang === 'en' ? 'Browser does not support folder watcher' : 'เบราว์เซอร์นี้ไม่รองรับการเฝ้าโฟลเดอร์ (ใช้บน Chrome/Edge คอม หรือแอป Android)');
+                  }
+                } catch {
+                  // user cancelled picker
+                }
+              }}
+              onScanFolderNow={async () => {
+                if (isAndroidNative()) {
+                  window.MaewKwakNative?.scanSlipFolderNow?.();
+                  pushToast(state.lang === 'en' ? 'Scanning slip folder...' : 'กำลังสแกนโฟลเดอร์สลิป...');
+                  return;
+                }
+                const h = folderHandleRef.current;
+                if (!h) return;
+                const { files } = await scanFolderForNewSlips(h, false);
+                if (files.length > 0) {
+                  setQueuedSlipFiles((prev) => [...prev, ...files]);
+                  setSlipScanOpen(true);
+                } else {
+                  pushToast(state.lang === 'en' ? 'No new slips found' : 'ยังไม่มีสลิปใหม่ในโฟลเดอร์');
+                }
+              }}
+              onClearSlipFolder={async () => {
+                await clearSavedFolderHandle();
+                folderHandleRef.current = null;
+                setWatchedFolderName(null);
+                pushToast(state.lang === 'en' ? 'Stopped watching folder' : 'หยุดเฝ้าโฟลเดอร์แล้ว');
+              }}
               onExportCsv={handleExportCsv}
               onExportJson={handleExportJson}
               onImportJson={handleImportJson}
@@ -503,9 +777,9 @@ export const MaewKwakApp: React.FC = () => {
             <div className="flex justify-center -mt-6">
               <button
                 type="button"
-                onClick={() => handleOpenQuickLog('essentials')}
+                onClick={() => handleOpenQuickLog('expense')}
                 className="fab-btn shimmer-btn w-14 h-14 rounded-full text-white flex items-center justify-center"
-                aria-label="Quick log"
+                aria-label="Add transaction"
               >
                 <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round">
                   <line x1="12" y1="5" x2="12" y2="19" />
@@ -522,10 +796,10 @@ export const MaewKwakApp: React.FC = () => {
               className={`dock-item flex flex-col items-center gap-1 py-1 ${activeTab === 'projection' ? 'active' : ''}`}
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
-                <polyline points="16 7 22 7 22 13" />
+                <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+                <path d="M22 12A10 10 0 0 0 12 2v10z" />
               </svg>
-              <span className="text-[10px] font-bold">{t.navPlan}</span>
+              <span className="text-[10px] font-bold">{t.navSummary}</span>
             </button>
 
             <button
@@ -562,21 +836,48 @@ export const MaewKwakApp: React.FC = () => {
 
       <QuickLogModal
         open={quickLogOpen}
-        initialEnvelope={quickLogEnv}
+        initialType={quickLogType}
+        initialCategory={quickLogCat}
         editingTx={editingTx}
-        defaultDate={dateInViewMonth(state.viewYear, state.viewMonth)}
+        defaultDate={selectedDate}
         lang={state.lang}
         t={t}
         onClose={() => setQuickLogOpen(false)}
         onSubmit={handleSubmitQuickLog}
       />
 
+      <DatePickerModal
+        open={calendarOpen}
+        viewYear={state.viewYear}
+        viewMonth={state.viewMonth}
+        selectedDate={selectedDate}
+        lang={state.lang}
+        onClose={() => setCalendarOpen(false)}
+        onSelectDate={handleSelectCalendarDate}
+        onJumpToday={handleJumpToday}
+      />
+
+      <SlipScanModal
+        open={slipScanOpen}
+        initialFiles={queuedSlipFiles}
+        autoSaveSlip={state.settings.autoSaveSlip !== false}
+        merchantMemory={state.merchantCategories}
+        lang={state.lang}
+        onClose={() => setSlipScanOpen(false)}
+        onConsumeInitialFiles={() => setQueuedSlipFiles([])}
+        onCommitAutoTx={commitAutoTx}
+      />
+
       <IncomeModal
         open={incomeModalOpen}
+        editingIncome={editingIncome}
         lang={state.lang}
         t={t}
-        onClose={() => setIncomeModalOpen(false)}
-        onSubmit={handleAddIncome}
+        onClose={() => {
+          setIncomeModalOpen(false);
+          setEditingIncomeId(null);
+        }}
+        onSubmit={handleSubmitIncome}
       />
 
       <BillModal

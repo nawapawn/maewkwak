@@ -1,137 +1,76 @@
 import React, { useMemo, useState } from 'react';
-import { formatBaht, formatMoney, type MonthComputation } from './calculations';
-import { EnvelopeIconSVG, ManekiSVG } from './icons';
+import { formatBaht, formatMoney, type MonthSummary } from './calculations';
+import { CategoryIconSVG, ManekiSVG } from './icons';
 import type { I18nDict } from './i18n';
-import type { AppState, EnvelopeId, TabId, TxSortMode } from './types';
+import { ALL_CATEGORIES, getCategoryMeta } from './presets';
+import type { AppState, CategoryId, TabId, TxSortMode, TxType } from './types';
 import { CustomSelect } from './ui';
 
 interface OverviewTabProps {
   state: AppState;
-  month: MonthComputation;
+  month: MonthSummary;
+  shortDateLabel: string;
+  isCurrentMonth: boolean;
   t: I18nDict;
   onTogglePrivacy: () => void;
+  onPrevMonth: () => void;
+  onNextMonth: () => void;
+  onOpenCalendar: () => void;
   onSwitchTab: (tab: TabId) => void;
-  onOpenQuickLog: (env?: EnvelopeId, editId?: string) => void;
-  onCommitBigSpend: (title: string, amount: number) => void;
+  onOpenQuickLog: (type?: TxType, editId?: string, category?: CategoryId) => void;
+  onOpenSlipScan: () => void;
   onDeleteTx: (id: string) => void;
 }
+
+type TxFilterValue = 'all' | 'expense' | 'income' | CategoryId;
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   state,
   month,
+  shortDateLabel,
+  isCurrentMonth,
   t,
   onTogglePrivacy,
+  onPrevMonth,
+  onNextMonth,
+  onOpenCalendar,
   onSwitchTab,
   onOpenQuickLog,
-  onCommitBigSpend,
+  onOpenSlipScan,
   onDeleteTx,
 }) => {
-  const [tipIdx, setTipIdx] = useState(0);
   const [catJumping, setCatJumping] = useState(false);
-  const [tripName, setTripName] = useState('');
-  const [tripAmount, setTripAmount] = useState('');
-  const [txFilter, setTxFilter] = useState<'all' | EnvelopeId>('all');
+  const [txFilter, setTxFilter] = useState<TxFilterValue>('all');
   const [txSort, setTxSort] = useState<TxSortMode>('date_desc');
   const [txSearch, setTxSearch] = useState('');
 
   const isEn = state.lang === 'en';
-  const lockedTotal = month.dailyBudgetTotal + month.billsTotal;
-  const freeTotal = month.essentialsRemaining + month.reserveRemaining;
   const allBillsPaid = month.billsPaidCount === month.activeBills.length && month.activeBills.length > 0;
-  const ratioPct = month.totalIncome > 0 ? Math.round((lockedTotal / month.totalIncome) * 100) : 0;
 
   const handleMascotTap = () => {
-    setTipIdx((v) => v + 1);
     setCatJumping(true);
     setTimeout(() => setCatJumping(false), 1100);
   };
 
-  const envelopes = useMemo(
-    () => [
-      {
-        id: 'daily',
-        title: t.envDaily,
-        tag: t.lockedTag,
-        tagCls: 'bg-sunny/75 text-chestnut',
-        value: formatMoney(month.dailyBudgetTotal, state.privacyMode),
-        isNeg: false,
-        sub: `${formatMoney(state.settings.dailyBudget, state.privacyMode)}/${isEn ? 'd' : 'วัน'}`,
-        pct: month.dailyBudgetTotal > 0 ? Math.min(100, Math.max(0, ((month.dailyBudgetTotal - month.dailyExtraSpent) / month.dailyBudgetTotal) * 100)) : 0,
-        bar: 'bg-orange',
-        bg: '#FFF9E8',
-        flap: '#FDE9A8',
-        flapLine: '#EDAE48',
-        accent: '#FF9501',
-        border: 'rgba(237,174,72,0.55)',
-        hintIcon: '+',
-        action: () => onOpenQuickLog('daily'),
-      },
-      {
-        id: 'bills',
-        title: t.envBills,
-        tag: allBillsPaid ? t.paidBtn : t.unpaidTag,
-        tagCls: allBillsPaid ? 'bg-matcha/15 text-matcha' : 'bg-crimson/12 text-crimson',
-        value: formatMoney(Math.max(0, month.billsTotal - month.billsPaidAmount), state.privacyMode),
-        isNeg: false,
-        sub: `${month.billsPaidCount}/${month.activeBills.length} · ${formatMoney(month.billsTotal, state.privacyMode)}`,
-        pct: month.billsTotal > 0 ? Math.min(100, (month.billsPaidAmount / month.billsTotal) * 100) : 100,
-        bar: allBillsPaid ? 'bg-matcha' : 'bg-crimson',
-        bg: allBillsPaid ? '#F4FAF3' : '#FFF6F6',
-        flap: allBillsPaid ? '#D8EDD5' : '#F9DADA',
-        flapLine: allBillsPaid ? '#437C37' : '#C70B24',
-        accent: allBillsPaid ? '#437C37' : '#C70B24',
-        border: allBillsPaid ? 'rgba(67,124,55,0.32)' : 'rgba(199,11,36,0.28)',
-        hintIcon: allBillsPaid ? '✓' : '›',
-        action: () => onSwitchTab('bills'),
-      },
-      {
-        id: 'essentials',
-        title: t.envEssentials,
-        tag: t.leftTag,
-        tagCls: month.essentialsRemaining < 0 ? 'bg-crimson/12 text-crimson' : 'bg-sand/50 text-espresso',
-        value: formatMoney(month.essentialsRemaining, state.privacyMode),
-        isNeg: month.essentialsRemaining < 0,
-        sub: `${formatMoney(month.essentialsSpent, state.privacyMode)} / ${formatMoney(month.essentialsBudget, state.privacyMode)}`,
-        pct: month.essentialsBudget > 0 ? Math.min(100, Math.max(0, (month.essentialsSpent / month.essentialsBudget) * 100)) : 0,
-        bar: month.essentialsRemaining < 0 ? 'bg-crimson' : 'bg-chestnut',
-        bg: '#FBF6EA',
-        flap: '#EDE0BA',
-        flapLine: '#DAC684',
-        accent: '#58210A',
-        border: month.essentialsRemaining < 0 ? 'rgba(199,11,36,0.45)' : 'rgba(218,198,132,0.75)',
-        hintIcon: '+',
-        action: () => onOpenQuickLog('essentials'),
-      },
-      {
-        id: 'reserve',
-        title: t.envReserve,
-        tag: t.readyTag,
-        tagCls: month.reserveRemaining < 0 ? 'bg-crimson/12 text-crimson' : 'bg-matcha/15 text-matcha',
-        value: formatMoney(month.reserveRemaining, state.privacyMode),
-        isNeg: month.reserveRemaining < 0,
-        sub: `${isEn ? 'Carry' : 'ยกมา'} ${formatMoney(month.carry, state.privacyMode)}`,
-        pct: month.reserveAllocated > 0 ? Math.min(100, Math.max(0, (month.reserveSpent / month.reserveAllocated) * 100)) : 0,
-        bar: month.reserveRemaining < 0 ? 'bg-crimson' : 'bg-matcha',
-        bg: '#F4FAF3',
-        flap: '#D8EDD5',
-        flapLine: '#437C37',
-        accent: '#437C37',
-        border: month.reserveRemaining < 0 ? 'rgba(199,11,36,0.45)' : 'rgba(67,124,55,0.32)',
-        hintIcon: '+',
-        action: () => onOpenQuickLog('reserve'),
-      },
-    ],
-    [month, state.privacyMode, state.settings.dailyBudget, t, isEn, allBillsPaid, onOpenQuickLog, onSwitchTab]
-  );
-
-  const parsedTrip = parseFloat(tripAmount);
-  const tripLeft = Number.isFinite(parsedTrip) && parsedTrip > 0 ? month.reserveRemaining - parsedTrip : null;
-
   const filteredTxs = useMemo(() => {
     const q = txSearch.trim().toLowerCase();
     let list = state.transactions.filter((tx) => tx.monthKey === month.mk);
-    if (txFilter !== 'all') list = list.filter((tx) => tx.envelope === txFilter);
-    if (q) list = list.filter((tx) => tx.title.toLowerCase().includes(q) || tx.date.includes(q));
+    if (txFilter === 'expense' || txFilter === 'income') {
+      list = list.filter((tx) => tx.type === txFilter);
+    } else if (txFilter !== 'all') {
+      list = list.filter((tx) => tx.category === txFilter);
+    }
+    if (q) {
+      list = list.filter((tx) => {
+        const meta = getCategoryMeta(tx.category);
+        return (
+          tx.title.toLowerCase().includes(q) ||
+          tx.date.includes(q) ||
+          meta.labelTh.toLowerCase().includes(q) ||
+          meta.labelEn.toLowerCase().includes(q)
+        );
+      });
+    }
     return [...list].sort((a, b) => {
       if (txSort === 'date_asc') return (a.date || '').localeCompare(b.date || '');
       if (txSort === 'amount_desc') return b.amount - a.amount;
@@ -140,7 +79,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   }, [state.transactions, month.mk, txFilter, txSearch, txSort]);
 
   const txNetSum = useMemo(
-    () => filteredTxs.reduce((sum, tx) => sum + (tx.envelope === 'extra_income' ? tx.amount : -tx.amount), 0),
+    () => filteredTxs.reduce((sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount), 0),
     [filteredTxs]
   );
 
@@ -154,7 +93,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   };
 
   return (
-    <section id="tab-overview" className="space-y-6 page-enter">
+    <section id="tab-overview" className="space-y-5 page-enter">
       {/* Hero Balance Card */}
       <div className="hero-card p-5 sm:p-6 text-white fade-in">
         <div className="hero-orb" />
@@ -165,7 +104,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sunny/95">
                 <span className="w-2 h-2 rounded-full bg-sunny" />
-                <span>{t.heroBadge}</span>
+                <span>{t.heroBalanceLabel}</span>
               </span>
               <button
                 type="button"
@@ -191,215 +130,226 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </svg>
               </button>
             </div>
-            <div id="kpi-free-total" className="font-extrabold tracking-tight tabular-nums pt-0.5 text-white">
-              {formatMoney(freeTotal, state.privacyMode)}
+            <div
+              id="kpi-free-total"
+              className={`font-extrabold tracking-tight tabular-nums pt-0.5 ${month.balance < 0 ? 'text-[#FF9E9E]' : 'text-white'}`}
+            >
+              {formatMoney(month.balance, state.privacyMode)}
             </div>
-            <p className="text-xs font-medium text-sunny/90 leading-snug pt-0.5">
-              {t.tips[tipIdx % t.tips.length]}
-            </p>
           </div>
 
-          <button type="button" onClick={handleMascotTap} className="shrink-0 focus:outline-none active:scale-95 transition" aria-label="MaewKwak Mascot">
-            <div className={`w-24 h-24 sm:w-28 sm:h-28 cat-float ${catJumping ? 'cat-jump' : ''}`}>
-              <ManekiSVG pose={catJumping || allBillsPaid ? 'cheer' : 'beckon'} />
+          <div className="shrink-0 flex flex-col items-center">
+            <button type="button" onClick={handleMascotTap} className="focus:outline-none active:scale-95 transition" aria-label="MaewKwak Mascot">
+              <div className={`w-24 h-24 sm:w-28 sm:h-28 cat-float ${catJumping ? 'cat-jump' : ''}`}>
+                <ManekiSVG pose={catJumping || allBillsPaid ? 'cheer' : 'beckon'} />
+              </div>
+            </button>
+            <div className="flex items-center justify-center gap-0.5 -mt-1">
+              <button
+                type="button"
+                onClick={onPrevMonth}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-sunny/80 hover:text-white hover:bg-white/10 active:scale-90 transition"
+                aria-label="Previous month"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCalendar}
+                className="min-h-[32px] px-1 inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold text-sunny hover:text-white tabular-nums whitespace-nowrap active:scale-95 transition"
+                aria-label={isEn ? 'Open calendar picker' : 'เปิดปฏิทินเลือกวันที่ เดือน ปี'}
+              >
+                <span>{shortDateLabel}</span>
+                {!isCurrentMonth && <span className="w-1.5 h-1.5 rounded-full bg-orange shrink-0" aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                onClick={onNextMonth}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-sunny/80 hover:text-white hover:bg-white/10 active:scale-90 transition"
+                aria-label="Next month"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              </button>
             </div>
-          </button>
+          </div>
         </div>
 
+        {/* Income & Expense Summary */}
         <div className="relative z-10 mt-5 pt-4 border-t border-white/15 grid grid-cols-2 divide-x divide-white/15">
           <div className="pr-3">
-            <div className="text-xs text-sunny/85 font-medium">{t.incomeLabel}</div>
+            <div className="flex items-center gap-1.5 text-xs text-sunny/85 font-medium">
+              <span className="w-2 h-2 rounded-full bg-[#7BE37A]" />
+              <span>{t.incomeLabel}</span>
+            </div>
             <div className="text-lg font-extrabold tabular-nums text-white mt-0.5">
               {formatMoney(month.totalIncome, state.privacyMode)}
             </div>
           </div>
           <div className="pl-4">
-            <div className="flex items-center justify-between gap-1.5 text-xs text-sunny/85 font-medium">
-              <span>{t.lockedLabel}</span>
-              <span className={`px-2 py-0.5 rounded-full text-[11px] text-white font-extrabold tabular-nums ${allBillsPaid ? 'bg-matcha' : 'bg-crimson'}`}>
-                {month.billsPaidCount}/{month.activeBills.length}
-              </span>
+            <div className="flex items-center gap-1.5 text-xs text-sunny/85 font-medium">
+              <span className="w-2 h-2 rounded-full bg-orange" />
+              <span>{t.expenseLabel}</span>
             </div>
             <div className="text-lg font-extrabold tabular-nums text-sunny mt-0.5">
-              {formatMoney(lockedTotal, state.privacyMode)}
+              {formatMoney(month.totalExpense, state.privacyMode)}
             </div>
           </div>
         </div>
 
-        <div className="relative z-10 mt-3.5 pt-3 border-t border-white/10 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-sunny/85">
-            <span>{t.ratioLabel}</span>
-            <span className="tabular-nums font-extrabold text-white">{state.privacyMode ? '••%' : `${ratioPct}%`}</span>
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-            <div
-              className={`env-progress-fill h-full rounded-full ${ratioPct > 100 ? 'bg-crimson' : 'bg-gradient-to-r from-sunny to-orange'}`}
-              style={{ width: `${Math.min(100, Math.max(0, ratioPct))}%` }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Actions Strip */}
-      <div className="grid grid-cols-4 gap-2 fade-in">
-        <button type="button" onClick={() => onOpenQuickLog('essentials')} className="qa-btn">
-          <span className="qa-icon text-orange">
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </span>
-          <span className="text-xs font-bold text-espresso">{t.qlTitle}</span>
-        </button>
-        <button type="button" onClick={() => onSwitchTab('bills')} className="qa-btn">
-          <span className="qa-icon text-crimson">
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="4" y="3" width="16" height="18" rx="3" />
-              <path d="M9 12l2 2 4-4" />
-            </svg>
-          </span>
-          <span className="text-xs font-bold text-espresso">{t.navBills}</span>
-        </button>
-        <button type="button" onClick={() => onSwitchTab('projection')} className="qa-btn">
-          <span className="qa-icon text-matcha">
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
-              <polyline points="16 7 22 7 22 13" />
-            </svg>
-          </span>
-          <span className="text-xs font-bold text-espresso">{t.navPlan}</span>
-        </button>
-        <button type="button" onClick={() => onSwitchTab('settings')} className="qa-btn">
-          <span className="qa-icon text-chestnut">
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="7" height="7" rx="2" />
-              <rect x="14" y="3" width="7" height="7" rx="2" />
-              <rect x="3" y="14" width="7" height="7" rx="2" />
-              <rect x="14" y="14" width="7" height="7" rx="2" />
-            </svg>
-          </span>
-          <span className="text-xs font-bold text-espresso whitespace-nowrap">{t.qaTemplates}</span>
-        </button>
-      </div>
-
-      {/* 4 Cloud Pocket Envelopes */}
-      <div id="envelopes-section" className="space-y-3 fade-in">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-base font-extrabold text-espresso">{t.envelopesTitle}</h2>
-          <button type="button" onClick={() => onSwitchTab('settings')} className="text-xs font-extrabold text-orange active:opacity-70 transition">
-            {t.presetBtn}
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-3.5">
-          {envelopes.map((env) => (
+        {/* Prominent Daily Budget Remaining */}
+        <div className="relative z-10 mt-3.5 pt-3 border-t border-white/10 space-y-2.5">
+          {month.dailyBudget > 0 ? (
             <button
-              key={env.id}
               type="button"
-              onClick={env.action}
-              className="mk-env-card"
-              style={
-                {
-                  '--env-bg': env.bg,
-                  '--env-accent': env.accent,
-                  '--env-border': env.border,
-                  '--env-seal-ring': env.flapLine,
-                } as React.CSSProperties
-              }
+              onClick={() => onSwitchTab('settings')}
+              className="w-full text-left rounded-2xl bg-white/10 hover:bg-white/14 px-4 py-3 space-y-2 transition"
             >
-              <div className="mk-env-flap-wrap" aria-hidden="true">
-                <div className="mk-env-slip" />
-                <svg className="mk-env-flap-svg" viewBox="0 0 200 46" preserveAspectRatio="none">
-                  <path d="M0,0 L200,0 L200,6 L106,36 Q100,38 94,36 L0,6 Z" fill={env.flap} />
-                  <path d="M0,6 L94,36 Q100,38 106,36 L200,6" fill="none" stroke={env.flapLine} strokeOpacity="0.45" strokeWidth="1.6" />
-                </svg>
-                <div className="mk-env-seal">
-                  <EnvelopeIconSVG id={env.id} />
-                </div>
-              </div>
-              <div className="mk-env-body">
-                <div className="pt-1 flex items-center justify-between gap-1">
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${env.tagCls}`}>{env.tag}</span>
-                  <span className="w-5 h-5 rounded-full bg-sand/25 text-espresso/70 flex items-center justify-center text-xs font-extrabold leading-none" aria-hidden="true">
-                    {env.hintIcon}
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span className="text-xs font-bold text-sunny/95">{isEn ? 'Left today' : 'เหลือวันนี้'}</span>
+                  <span className={`text-xl sm:text-2xl font-extrabold tabular-nums leading-none ${month.dailyRemaining < 0 ? 'text-[#FF9E9E]' : 'text-white'}`}>
+                    {formatMoney(month.dailyRemaining, state.privacyMode)}
                   </span>
                 </div>
-                <div className="text-xs font-extrabold text-espresso leading-snug truncate">{env.title}</div>
-                <div className={`env-amount tabular-nums ${env.isNeg ? 'text-crimson' : 'text-espresso'}`}>{env.value}</div>
-                <div className="text-[11px] text-chestnut/65 tabular-nums truncate">{env.sub}</div>
-                <div className="h-2 w-full bg-sand/30 rounded-full overflow-hidden mt-1">
-                  <div className={`env-progress-fill h-full rounded-full ${env.bar}`} style={{ width: `${env.pct.toFixed(1)}%` }} />
-                </div>
+                <span className="text-[11px] font-bold text-sunny/80 tabular-nums shrink-0">
+                  {isEn ? 'Budget' : 'งบ'} {formatMoney(month.dailyBudget, state.privacyMode)}/{isEn ? 'd' : 'วัน'}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className={`env-progress-fill h-full rounded-full ${month.dailyPct > 100 ? 'bg-crimson' : 'bg-gradient-to-r from-sunny to-orange'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, month.dailyPct))}%` }}
+                />
               </div>
             </button>
-          ))}
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSwitchTab('settings')}
+              className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-white/8 hover:bg-white/12 text-xs font-bold text-sunny/90 transition"
+            >
+              <span>{isEn ? 'Set daily spending budget' : 'ตั้งงบใช้จ่ายต่อวัน'}</span>
+              <span>›</span>
+            </button>
+          )}
+
+          {month.billsUnpaidCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onSwitchTab('bills')}
+              className="w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white transition"
+            >
+              <span className="inline-flex items-center gap-1.5 font-bold">
+                <span className="w-2 h-2 rounded-full bg-crimson" />
+                {t.unpaidBillsHint} ({month.billsUnpaidCount})
+              </span>
+              <span className="font-extrabold tabular-nums text-sunny">
+                {formatMoney(month.billsUnpaidAmount, state.privacyMode)} ›
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Big-Spend Reserve Check */}
+      {/* 3 Clear Primary Action Buttons (Expense / Scan Slip / Income) */}
+      <div className="grid grid-cols-3 gap-2.5 fade-in">
+        <button
+          type="button"
+          onClick={() => onOpenQuickLog('expense')}
+          className="flex items-center justify-center gap-1.5 py-3.5 px-2.5 rounded-2xl bg-orange text-white text-xs sm:text-sm font-extrabold shadow-sm active:scale-[0.98] transition"
+        >
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round">
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span className="truncate">{t.addExpenseBtn}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenSlipScan}
+          className="flex items-center justify-center gap-1.5 py-3.5 px-2.5 rounded-2xl bg-espresso text-sunny text-xs sm:text-sm font-extrabold shadow-sm active:scale-[0.98] transition"
+        >
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M16 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M20 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M8 21H6a2 2 0 0 1-2-2v-2" />
+            <line x1="7" y1="12" x2="17" y2="12" />
+          </svg>
+          <span className="truncate">{isEn ? 'Scan Slip' : 'สแกนสลิป'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenQuickLog('income')}
+          className="flex items-center justify-center gap-1.5 py-3.5 px-2.5 rounded-2xl bg-white border border-sand/60 text-matcha text-xs sm:text-sm font-extrabold shadow-sm hover:border-matcha/50 active:scale-[0.98] transition"
+        >
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span className="truncate">{t.addIncomeBtn}</span>
+        </button>
+      </div>
+
+      {/* Spending by Category */}
       <div className="space-y-2.5 fade-in">
         <div className="flex items-center justify-between px-1">
-          <h3 className="text-base font-extrabold text-espresso">{t.checkTitle}</h3>
+          <h2 className="text-base font-extrabold text-espresso">{t.categorySummaryTitle}</h2>
+          <button
+            type="button"
+            onClick={() => onSwitchTab('projection')}
+            className="min-h-[34px] px-2.5 -mr-1.5 rounded-xl text-xs font-extrabold text-orange hover:bg-orange/10 active:scale-95 transition"
+          >
+            {isEn ? 'See summary ›' : 'ดูกราฟสรุป ›'}
+          </button>
         </div>
-        <div className="flat-group p-4 space-y-3.5">
-          <div className="flex items-center gap-3">
-            <div className="mascot-badge w-14 h-14 shrink-0">
-              <div className="w-full h-full cat-float">
-                <ManekiSVG pose="think" />
-              </div>
+
+        <div className="flat-group p-4">
+          {month.categoryBreakdown.length === 0 ? (
+            <div className="py-3 text-center text-xs text-chestnut/60">{t.categorySummaryEmpty}</div>
+          ) : (
+            <div className="space-y-3">
+              {month.categoryBreakdown.slice(0, 5).map((item) => {
+                const meta = getCategoryMeta(item.category);
+                const pct = month.totalExpense > 0 ? Math.round((item.amount / month.totalExpense) * 100) : 0;
+                const isSelected = txFilter === item.category;
+                return (
+                  <button
+                    key={item.category}
+                    type="button"
+                    onClick={() => setTxFilter(isSelected ? 'all' : item.category)}
+                    className={`w-full text-left flex items-center gap-3 p-1.5 -mx-1.5 rounded-xl transition ${
+                      isSelected ? 'bg-sunny/25' : 'hover:bg-[#FAF7F0]'
+                    }`}
+                  >
+                    <CategoryIconSVG id={item.category} className="w-9 h-9 shrink-0" />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-espresso truncate">{isEn ? meta.labelEn : meta.labelTh}</span>
+                        <span className="font-extrabold tabular-nums text-espresso shrink-0">
+                          {formatMoney(item.amount, state.privacyMode)}{' '}
+                          <span className="text-chestnut/60 font-semibold">({pct}%)</span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-sand/30 overflow-hidden">
+                        <div
+                          className="env-progress-fill h-full rounded-full"
+                          style={{ width: `${Math.max(4, pct)}%`, backgroundColor: meta.color }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-            <p
-              className={`text-xs leading-relaxed flex-1 min-w-0 truncate ${
-                tripLeft === null ? 'font-semibold text-chestnut/80' : tripLeft >= 0 ? 'font-bold text-matcha' : 'font-bold text-crimson'
-              }`}
-            >
-              {tripLeft === null
-                ? `${t.envReserve}: ${formatMoney(month.reserveRemaining, state.privacyMode)}`
-                : tripLeft >= 0
-                  ? isEn
-                    ? `OK · ${formatBaht(tripLeft)} left`
-                    : `พอจ่าย · เหลือ ${formatBaht(tripLeft)}`
-                  : isEn
-                    ? `Short ${formatBaht(Math.abs(tripLeft))}`
-                    : `ขาด ${formatBaht(Math.abs(tripLeft))}`}
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
-            <input
-              type="text"
-              value={tripName}
-              onChange={(e) => setTripName(e.target.value)}
-              placeholder={isEn ? 'What is it? e.g. travel, gear' : 'ค่าอะไร เช่น ค่าเดินทาง ซื้อของ'}
-              className="field bg-[#FAF7F0] w-full min-w-0 px-3.5 py-2.5 min-h-[44px] text-sm"
-            />
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min="0"
-                step="10"
-                value={tripAmount}
-                onChange={(e) => setTripAmount(e.target.value)}
-                placeholder={isEn ? 'Amount (฿)' : 'จำนวนเงิน (฿)'}
-                className="field bg-[#FAF7F0] flex-1 sm:w-32 px-3.5 py-2.5 min-h-[44px] text-sm tabular-nums font-bold"
-              />
-              <button
-                type="button"
-                disabled={!parsedTrip || parsedTrip <= 0}
-                onClick={() => {
-                  if (!parsedTrip || parsedTrip <= 0) return;
-                  onCommitBigSpend(tripName.trim() || t.envReserve, parsedTrip);
-                  setTripName('');
-                  setTripAmount('');
-                }}
-                className="px-5 py-2.5 min-h-[44px] rounded-2xl bg-orange text-white text-sm font-extrabold active:scale-95 transition disabled:opacity-40 shrink-0"
-              >
-                {t.saveShort}
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* Recent Logs */}
+      {/* Recent Transactions */}
       <div className="space-y-2.5 fade-in">
         <div className="flex items-center justify-between gap-2 px-1">
           <h3 className="text-base font-extrabold text-espresso">{t.recentTitle}</h3>
@@ -413,17 +363,19 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               </svg>
               <span>{sortLabel}</span>
             </button>
-            <CustomSelect
+            <CustomSelect<TxFilterValue>
               compact
               value={txFilter}
               onChange={setTxFilter}
-              ariaLabel="Filter by envelope"
+              ariaLabel="Filter transactions"
               options={[
                 { value: 'all', label: t.filterAll },
-                { value: 'essentials', label: t.envEssentialsShort },
-                { value: 'reserve', label: t.envReserveShort },
-                { value: 'daily', label: t.envDailyShort },
-                { value: 'extra_income', label: t.envExtraShort },
+                { value: 'expense', label: t.filterExpense },
+                { value: 'income', label: t.filterIncome },
+                ...ALL_CATEGORIES.map((c) => ({
+                  value: c.id as TxFilterValue,
+                  label: isEn ? c.labelEn : c.labelTh,
+                })),
               ]}
             />
           </div>
@@ -439,7 +391,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               type="search"
               value={txSearch}
               onChange={(e) => setTxSearch(e.target.value)}
-              placeholder={isEn ? 'Search entries...' : 'ค้นหารายการ...'}
+              placeholder={isEn ? 'Search transactions...' : 'ค้นหารายการ...'}
               className="field w-full pl-8 pr-3 py-2 text-xs bg-white"
             />
           </div>
@@ -453,20 +405,33 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
         <div className="flat-group px-4 divide-y divide-sand/25">
           {filteredTxs.length === 0 ? (
-            <div className="py-5 text-center text-xs text-chestnut/50">{txSearch.trim() ? t.searchEmpty : t.emptyTx}</div>
+            <div className="py-6 text-center text-xs text-chestnut/60">{txSearch.trim() ? t.searchEmpty : t.emptyTx}</div>
           ) : (
             filteredTxs.map((tx) => {
-              const isInc = tx.envelope === 'extra_income';
-              const iconId = isInc ? 'reserve' : tx.envelope || 'essentials';
+              const isInc = tx.type === 'income';
+              const meta = getCategoryMeta(tx.category);
+              const catLabel = isEn ? meta.labelEn : meta.labelTh;
               return (
                 <div key={tx.id} className="tx-row -mx-4 px-4 py-3 flex items-center justify-between gap-2">
-                  <button type="button" onClick={() => onOpenQuickLog(tx.envelope, tx.id)} className="flex items-center gap-3 min-w-0 flex-1 text-left">
-                    <div className="w-10 h-10 rounded-2xl shrink-0 flex items-center justify-center bg-[#FAF7F0]">
-                      <EnvelopeIconSVG id={iconId} />
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuickLog(tx.type, tx.id)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                  >
+                    <CategoryIconSVG id={tx.category} className="w-10 h-10 shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-espresso truncate">{tx.title}</div>
-                      <div className="text-xs text-chestnut/65 tabular-nums">{tx.date}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm font-bold text-espresso truncate">{tx.title || catLabel}</span>
+                        {tx.source && tx.source !== 'manual' && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sunny/45 text-[10px] font-extrabold text-chestnut shrink-0">
+                            {tx.source === 'notification' ? 'Noti' : isEn ? 'Slip' : 'สลิป'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-chestnut/65 tabular-nums flex items-center gap-1 min-w-0">
+                        <span className="truncate">{catLabel}</span>
+                        <span className="shrink-0">· {tx.date.slice(5)}</span>
+                      </div>
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -475,11 +440,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onOpenQuickLog(tx.envelope, tx.id)}
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-chestnut/50 hover:text-orange hover:bg-orange/10 transition"
+                      onClick={() => onOpenQuickLog(tx.type, tx.id)}
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-chestnut/55 hover:text-orange hover:bg-orange/10 active:scale-90 transition"
                       aria-label={t.editBtn}
                     >
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M12 20h9" />
                         <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
                       </svg>
@@ -487,10 +452,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteTx(tx.id)}
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-chestnut/45 hover:text-crimson hover:bg-crimson/10 transition"
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-chestnut/45 hover:text-crimson hover:bg-crimson/10 active:scale-90 transition"
                       aria-label={t.delBtn}
                     >
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                       </svg>

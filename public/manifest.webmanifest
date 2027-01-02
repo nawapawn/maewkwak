@@ -1,0 +1,31 @@
+{
+  "name": "แมวกวัก · MaewKwak",
+  "short_name": "แมวกวัก",
+  "description": "บันทึกรายรับ-รายจ่าย สแกนสลิป และอ่านแจ้งเตือนธนาคารอัตโนมัติ เก็บข้อมูลในเครื่อง 100%",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F0",
+  "theme_color": "#422624",
+  "icons": [
+    {
+      "src": "/maewkwak_logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "slips",
+          "accept": ["image/*"]
+        }
+      ]
+    }
+  }
+}

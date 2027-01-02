@@ -1,11 +1,26 @@
 export type Lang = 'th' | 'en';
 export type TabId = 'overview' | 'bills' | 'projection' | 'settings';
-export type EnvelopeId = 'essentials' | 'reserve' | 'daily' | 'extra_income';
+export type TxType = 'expense' | 'income';
+export type TxSource = 'manual' | 'notification' | 'slip';
+
+export type ExpenseCategoryId = 'food' | 'transport' | 'shopping' | 'bills' | 'health' | 'other';
+export type IncomeCategoryId = 'salary' | 'freelance' | 'bonus';
+export type CategoryId = ExpenseCategoryId | IncomeCategoryId;
+
 export type IncomeFreq = 'monthly' | 'daily_all' | 'daily_weekdays';
 export type BillType = 'ongoing' | 'installment';
 export type PresetName = 'worker' | 'student' | 'blank';
 export type TxSortMode = 'date_desc' | 'date_asc' | 'amount_desc';
 export type ManekiPose = 'beckon' | 'cheer' | 'think' | 'mini';
+
+export interface CategoryMeta {
+  id: CategoryId;
+  type: TxType;
+  labelTh: string;
+  labelEn: string;
+  color: string;
+  bg: string;
+}
 
 export interface IncomeItem {
   id: string;
@@ -26,10 +41,15 @@ export interface BillItem {
 export interface TransactionItem {
   id: string;
   monthKey: string;
-  envelope: EnvelopeId;
+  type: TxType;
+  category: CategoryId;
   title: string;
   amount: number;
   date: string;
+  timestamp?: number;
+  source?: TxSource;
+  slipHash?: string;
+  counterparty?: string;
 }
 
 export interface ReminderItem {
@@ -41,8 +61,8 @@ export interface ReminderItem {
 
 export interface AppSettings {
   dailyBudget: number;
-  essentialsBudget: number;
-  startingReserve: number;
+  monthlyBudget: number;
+  autoSaveSlip?: boolean;
 }
 
 export interface AppState {
@@ -61,6 +81,7 @@ export interface AppState {
   paidBillsByMonth: Record<string, Record<string, boolean>>;
   transactions: TransactionItem[];
   reminders: ReminderItem[];
+  merchantCategories?: Record<string, CategoryId>;
 }
 
 export interface ToastMessage {

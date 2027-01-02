@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ManekiPose } from './types';
+import type { CategoryId, ManekiPose } from './types';
 
 export const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="mkBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#58210A"/><stop offset="100%" stop-color="#422624"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#mkBg)"/><rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="none" stroke="#DAC684" stroke-opacity="0.4" stroke-width="1.5"/><path d="M12 43 C7 36 6 28 9 23 C12 19 18 21 18 27 L18 42 Z" fill="#FFFDF7"/><ellipse cx="12.5" cy="27.5" rx="2.4" ry="1.8" fill="#F6B8AE"/><circle cx="10.2" cy="24.6" r="1" fill="#F6B8AE"/><circle cx="12.7" cy="23.8" r="1" fill="#F6B8AE"/><circle cx="15" cy="24.8" r="1" fill="#F6B8AE"/><path d="M17 27 C16 17 17.5 11 21 10.5 C24 10 29 14 32 16 C35 14 40 10 43 10.5 C46.5 11 48 17 47 27 C52 34 50 47 32 47 C14 47 12 34 17 27 Z" fill="#FFFDF7"/><path d="M35 16 C38 13.5 41.5 10 43.8 10.6 C47 11.4 48 18 47.4 25.5 C42 25.5 37.5 22.5 35 16 Z" fill="#FF9501"/><path d="M27.5 15.2 C30.5 14.3 33.8 14.3 36.2 15.4 C35.5 20 33.8 22 31.8 22 C29.5 22 28 19.6 27.5 15.2 Z" fill="#FF9501"/><path d="M29.4 14.8 C31.2 14.3 33.2 14.4 34.4 15 C34 17.8 33 19.2 31.8 19.2 C30.5 19.2 29.6 17.6 29.4 14.8 Z" fill="#422624"/><path d="M19.5 22 C19.2 16.8 20 13.8 21.8 13.6 C23.6 13.4 26.2 16.2 27.4 18.2 Z" fill="#C70B24"/><path d="M44.5 22 C44.8 16.8 44 13.8 42.2 13.6 C40.4 13.4 37.8 16.2 36.6 18.2 Z" fill="#C70B24"/><circle cx="25.5" cy="30.5" r="2.6" fill="#422624"/><circle cx="38.5" cy="30.5" r="2.6" fill="#422624"/><circle cx="20.5" cy="34.5" r="3.4" fill="#F9B8C0" opacity="0.85"/><circle cx="43.5" cy="34.5" r="3.4" fill="#F9B8C0" opacity="0.85"/><path d="M16.5 32.5 L20.5 33.3 M16.8 36 L20.6 35.3 M47.5 32.5 L43.5 33.3 M47.2 36 L43.4 35.3" stroke="#422624" stroke-width="1.3" stroke-linecap="round"/><ellipse cx="32" cy="32.2" rx="2.1" ry="1.5" fill="#422624"/><path d="M28.6 34.4 Q30.3 36.8 32 34.4 Q33.7 36.8 35.4 34.4" fill="none" stroke="#422624" stroke-width="1.6" stroke-linecap="round"/><path d="M22 46 C22 55 42 55 42 46 Z" fill="#437C37"/><path d="M19 45 Q32 51 45 45" fill="none" stroke="#C70B24" stroke-width="4.2" stroke-linecap="round"/><circle cx="32" cy="49.5" r="4.6" fill="#FFED6F"/><line x1="28.2" y1="50" x2="35.8" y2="50" stroke="#EDAE48" stroke-width="1.2"/><circle cx="32" cy="51.8" r="1.1" fill="#58210A"/></svg>`;
 
@@ -180,42 +180,73 @@ export const ManekiSVG: React.FC<{ pose?: ManekiPose; className?: string }> = Re
   <div className={className} dangerouslySetInnerHTML={{ __html: getManekiMarkup(pose) }} />
 ));
 
-export const EnvelopeIconSVG: React.FC<{ id: string }> = React.memo(({ id }) => {
-  if (id === 'daily') {
+export const CategoryIconSVG: React.FC<{ id: CategoryId; className?: string }> = React.memo(({ id, className = 'w-9 h-9' }) => {
+  if (id === 'food') {
     return (
-      <svg className="w-9 h-9" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect width="36" height="36" rx="12" fill="#FFED6F" fillOpacity="0.45" />
-        <path d="M9 18H27C27 23 23 27 18 27C13 27 9 23 9 18Z" fill="#FF9501" />
-        <path d="M13 13V10M18 13V9M23 13V10" stroke="#58210A" strokeWidth="2" strokeLinecap="round" />
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#FFF4E0" />
+        <path d="M9 19H27C27 24 23 27.5 18 27.5C13 27.5 9 24 9 19Z" fill="#FF9501" />
+        <path d="M13 14V10.5M18 14V9.5M23 14V10.5" stroke="#58210A" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (id === 'transport') {
+    return (
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#FFF7E4" />
+        <rect x="9" y="10" width="18" height="14" rx="4" fill="#D98A1C" />
+        <rect x="12" y="13" width="12" height="5" rx="1.5" fill="#FFFDF7" />
+        <circle cx="13" cy="21.5" r="1.5" fill="#FFED6F" />
+        <circle cx="23" cy="21.5" r="1.5" fill="#FFED6F" />
+        <path d="M12 24V26.5M24 24V26.5" stroke="#58210A" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (id === 'shopping') {
+    return (
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#F7EFE6" />
+        <path d="M10 14H26L24.8 26.2C24.7 27.2 23.8 28 22.8 28H13.2C12.2 28 11.3 27.2 11.2 26.2L10 14Z" fill="#58210A" />
+        <path d="M14 14V12C14 9.8 15.8 8 18 8C20.2 8 22 9.8 22 12V14" stroke="#58210A" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx="15" cy="18" r="1.3" fill="#FFED6F" />
+        <circle cx="21" cy="18" r="1.3" fill="#FFED6F" />
       </svg>
     );
   }
   if (id === 'bills') {
     return (
-      <svg className="w-9 h-9" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect width="36" height="36" rx="12" fill="#C70B24" fillOpacity="0.12" />
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#FDECEC" />
         <rect x="10" y="8" width="16" height="20" rx="4" fill="#C70B24" />
         <line x1="14" y1="14" x2="22" y2="14" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
         <line x1="14" y1="19" x2="20" y2="19" stroke="#FFED6F" strokeWidth="2" strokeLinecap="round" />
       </svg>
     );
   }
-  if (id === 'essentials') {
+  if (id === 'health') {
     return (
-      <svg className="w-9 h-9" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect width="36" height="36" rx="12" fill="#DAC684" fillOpacity="0.35" />
-        <rect x="8" y="12" width="20" height="15" rx="5" fill="#58210A" />
-        <path d="M14 12V10C14 9 14.8 8.5 15.8 8.5H20.2C21.2 8.5 22 9 22 10V12" stroke="#58210A" strokeWidth="2" />
-        <path d="M18 16V23M14.5 19.5H21.5" stroke="#FFED6F" strokeWidth="2.4" strokeLinecap="round" />
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#ECF6EA" />
+        <rect x="9" y="10" width="18" height="16" rx="5" fill="#437C37" />
+        <path d="M18 14V22M14 18H22" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (id === 'salary' || id === 'freelance' || id === 'bonus') {
+    return (
+      <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="#ECF6EA" />
+        <circle cx="18" cy="18" r="9.5" fill="#437C37" />
+        <path d="M18 13V23M14.5 16.5L18 13L21.5 16.5" stroke="#FFED6F" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
   return (
-    <svg className="w-9 h-9" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <rect width="36" height="36" rx="12" fill="#437C37" fillOpacity="0.15" />
-      <ellipse cx="18" cy="18" rx="9" ry="11" fill="#EDAE48" />
-      <ellipse cx="18" cy="18" rx="5.5" ry="7" fill="#FFED6F" />
-      <path d="M18 14V22" stroke="#422624" strokeWidth="2" strokeLinecap="round" />
+    <svg className={className} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <rect width="36" height="36" rx="12" fill="#F2EEE8" />
+      <circle cx="13" cy="18" r="2.2" fill="#6E5A54" />
+      <circle cx="18" cy="18" r="2.2" fill="#6E5A54" />
+      <circle cx="23" cy="18" r="2.2" fill="#6E5A54" />
     </svg>
   );
 });

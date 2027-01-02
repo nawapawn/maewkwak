@@ -1,5 +1,6 @@
 import { EN_MONTHS, THAI_MONTHS } from './i18n';
-import type { AppState, BillItem, Lang } from './types';
+import { EXPENSE_CATEGORIES } from './presets';
+import type { AppState, BillItem, ExpenseCategoryId, Lang } from './types';
 
 export function monthKey(y: number, m: number): string {
   return `${y}-${String(m + 1).padStart(2, '0')}`;
@@ -17,6 +18,14 @@ export function dateInViewMonth(viewYear: number, viewMonth: number): string {
 
 export function formatMonthLabel(y: number, m: number, lang: Lang): string {
   return lang === 'en' ? `${EN_MONTHS[m]} ${y}` : `${THAI_MONTHS[m]} ${y + 543}`;
+}
+
+export function formatShortDateLabel(isoDate: string, viewYear: number, viewMonth: number, lang: Lang): string {
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(isoDate);
+  const y = valid ? Number(isoDate.slice(0, 4)) : viewYear;
+  const m = valid ? Number(isoDate.slice(5, 7)) - 1 : viewMonth;
+  const d = valid ? Number(isoDate.slice(8, 10)) : 1;
+  return lang === 'en' ? `${d} ${EN_MONTHS[m] || EN_MONTHS[0]} ${y}` : `${d} ${THAI_MONTHS[m] || THAI_MONTHS[0]} ${y + 543}`;
 }
 
 export function formatBaht(num: number): string {
@@ -59,92 +68,137 @@ export function getInstallmentProgress(state: AppState, b: BillItem) {
   });
   const paidTotal = Math.min(total, paidBefore + paidInApp);
   const remaining = Math.max(0, total - paidTotal);
-  return { total, paidTotal, remaining, remainingAmount: remaining * b.amount };
+  const totalAmount = total * b.amount;
+  const paidAmount = paidTotal * b.amount;
+  const remainingAmount = remaining * b.amount;
+  return { total, paidTotal, remaining, totalAmount, paidAmount, remainingAmount };
 }
 
-export interface MonthComputationRaw {
+export interface CategoryBreakdownItem {
+  category: ExpenseCategoryId;
+  amount: number;
+  count: number;
+}
+
+export interface MonthSummary {
   mk: string;
   daysInMonth: number;
+  baseIncome: number;
+  extraIncome: number;
   totalIncome: number;
-  dailyBudgetTotal: number;
-  dailyExtraSpent: number;
+  txExpenses: number;
   activeBills: BillItem[];
   billsTotal: number;
   billsPaidAmount: number;
   billsPaidCount: number;
-  essentialsBudget: number;
-  essentialsSpent: number;
-  essentialsRemaining: number;
-  reserveAllocated: number;
-  reserveSpent: number;
+  billsUnpaidAmount: number;
+  billsUnpaidCount: number;
+  totalExpense: number;
+  balance: number;
+  dailyBudget: number;
+  todaySpent: number;
+  dailyRemaining: number;
+  dailyPct: number;
+  monthlyBudget: number;
+  monthlyTarget: number;
+  monthlyRemaining: number;
+  budgetPct: number;
+  categoryBreakdown: CategoryBreakdownItem[];
 }
 
-export interface MonthComputation extends MonthComputationRaw {
-  carry: number;
-  reserveRemaining: number;
-}
-
-export function computeMonthRaw(state: AppState, y: number, m: number): MonthComputationRaw {
-  const s = state.settings;
+export function computeMonth(state: AppState, y: number, m: number, focusDateIso?: string): MonthSummary {
   const mk = monthKey(y, m);
   const { daysInMonth, weekdays } = getMonthDays(y, m);
+
+  // 1. Recurring Income + Logged Income
   let baseIncome = 0;
   state.incomes.forEach((inc) => {
     if (inc.freq === 'daily_all') baseIncome += inc.amount * daysInMonth;
     else if (inc.freq === 'daily_weekdays') baseIncome += inc.amount * weekdays;
     else baseIncome += inc.amount;
   });
+
   const txs = state.transactions.filter((tx) => tx.monthKey === mk);
-  const extraIncome = txs.filter((tx) => tx.envelope === 'extra_income').reduce((a, b) => a + b.amount, 0);
+  const extraIncome = txs.filter((tx) => tx.type === 'income').reduce((a, b) => a + b.amount, 0);
   const totalIncome = baseIncome + extraIncome;
-  const dailyBudgetTotal = (Number(s.dailyBudget) || 0) * daysInMonth;
-  const dailyExtraSpent = txs.filter((tx) => tx.envelope === 'daily').reduce((a, b) => a + b.amount, 0);
+
+  // 2. Logged Expenses + Paid Bills
+  const expenseTxs = txs.filter((tx) => tx.type === 'expense');
+  const txExpenses = expenseTxs.reduce((a, b) => a + b.amount, 0);
+
   const activeBills = state.bills.filter((b) => isBillActive(state, b, y, m));
   const billsTotal = activeBills.reduce((a, b) => a + b.amount, 0);
   const paidMap = state.paidBillsByMonth[mk] || {};
-  const billsPaidAmount = activeBills.filter((b) => paidMap[b.id]).reduce((a, b) => a + b.amount, 0);
-  const billsPaidCount = activeBills.filter((b) => paidMap[b.id]).length;
-  const essentialsBudget = Number(s.essentialsBudget) || 0;
-  const essentialsSpent = txs.filter((tx) => tx.envelope === 'essentials').reduce((a, b) => a + b.amount, 0);
-  const essentialsRemaining = essentialsBudget - essentialsSpent;
-  const reserveAllocated = totalIncome - dailyBudgetTotal - dailyExtraSpent - billsTotal - essentialsBudget;
-  const reserveSpent = txs.filter((tx) => tx.envelope === 'reserve').reduce((a, b) => a + b.amount, 0);
+  const paidBills = activeBills.filter((b) => paidMap[b.id]);
+  const billsPaidAmount = paidBills.reduce((a, b) => a + b.amount, 0);
+  const billsPaidCount = paidBills.length;
+  const billsUnpaidAmount = Math.max(0, billsTotal - billsPaidAmount);
+  const billsUnpaidCount = activeBills.length - billsPaidCount;
+
+  // Simple, crystal-clear math: Income - Expenses = Remaining Balance
+  const totalExpense = txExpenses + billsPaidAmount;
+  const balance = totalIncome - totalExpense;
+
+  // Daily budget tracking (for selected date or today's date)
+  const targetDayIso = focusDateIso && focusDateIso.startsWith(mk) ? focusDateIso : localISO(new Date());
+  const todaySpent = expenseTxs.filter((tx) => tx.date === targetDayIso).reduce((a, b) => a + b.amount, 0);
+  const dailyBudget = Number(state.settings.dailyBudget) || 0;
+  const dailyRemaining = dailyBudget > 0 ? dailyBudget - todaySpent : 0;
+  const dailyPct = dailyBudget > 0 ? Math.round((todaySpent / dailyBudget) * 100) : 0;
+
+  // Monthly budget auto-derived from dailyBudget * daysInMonth (or income if dailyBudget is 0)
+  const monthlyBudget = dailyBudget > 0 ? dailyBudget * daysInMonth : 0;
+  const monthlyTarget = monthlyBudget > 0 ? monthlyBudget : totalIncome;
+  const monthlyRemaining = monthlyTarget - totalExpense;
+  const budgetPct = monthlyTarget > 0 ? Math.round((totalExpense / monthlyTarget) * 100) : 0;
+
+  // Category breakdown (includes paid bills under 'bills')
+  const catMap = new Map<ExpenseCategoryId, { amount: number; count: number }>();
+  EXPENSE_CATEGORIES.forEach((c) => catMap.set(c.id as ExpenseCategoryId, { amount: 0, count: 0 }));
+
+  expenseTxs.forEach((tx) => {
+    const key = (catMap.has(tx.category as ExpenseCategoryId) ? tx.category : 'other') as ExpenseCategoryId;
+    const cur = catMap.get(key)!;
+    cur.amount += tx.amount;
+    cur.count += 1;
+  });
+
+  if (billsPaidAmount > 0) {
+    const cur = catMap.get('bills')!;
+    cur.amount += billsPaidAmount;
+    cur.count += billsPaidCount;
+  }
+
+  const categoryBreakdown: CategoryBreakdownItem[] = Array.from(catMap.entries())
+    .map(([category, info]) => ({ category, amount: info.amount, count: info.count }))
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
 
   return {
     mk,
     daysInMonth,
+    baseIncome,
+    extraIncome,
     totalIncome,
-    dailyBudgetTotal,
-    dailyExtraSpent,
+    txExpenses,
     activeBills,
     billsTotal,
     billsPaidAmount,
     billsPaidCount,
-    essentialsBudget,
-    essentialsSpent,
-    essentialsRemaining,
-    reserveAllocated,
-    reserveSpent,
+    billsUnpaidAmount,
+    billsUnpaidCount,
+    totalExpense,
+    balance,
+    dailyBudget,
+    todaySpent,
+    dailyRemaining,
+    dailyPct,
+    monthlyBudget,
+    monthlyTarget,
+    monthlyRemaining,
+    budgetPct,
+    categoryBreakdown,
   };
-}
-
-export function computeMonth(state: AppState, y: number, m: number): MonthComputation {
-  const s = state.settings;
-  const cur = computeMonthRaw(state, y, m);
-  const off = monthOffset(state, y, m);
-  let carry = 0;
-  if (off === 0) {
-    carry = Number(s.startingReserve) || 0;
-  } else if (off > 0 && off <= 600) {
-    carry = Number(s.startingReserve) || 0;
-    for (let i = 0; i < off; i++) {
-      const d = new Date(state.baseYear, state.baseMonth + i, 1);
-      const prev = computeMonthRaw(state, d.getFullYear(), d.getMonth());
-      carry += prev.reserveAllocated - prev.reserveSpent;
-    }
-  }
-  const reserveRemaining = carry + cur.reserveAllocated - cur.reserveSpent;
-  return { ...cur, carry, reserveRemaining };
 }
 
 export function downloadFile(filename: string, content: string, mimeType: string): void {

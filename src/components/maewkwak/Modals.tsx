@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { APP_ICON_SVG, ManekiSVG, renderIconPngDataUrl, TourScreenshotSVG } from './icons';
-import type { I18nDict } from './i18n';
-import type { BillItem, BillType, EnvelopeId, IncomeFreq, Lang, PresetName, ReminderItem, TransactionItem } from './types';
+import { localISO } from './calculations';
+import { APP_ICON_SVG, CategoryIconSVG, ManekiSVG, renderIconPngDataUrl, TourScreenshotSVG } from './icons';
+import { EN_MONTHS, THAI_MONTHS, type I18nDict } from './i18n';
+import { EXPENSE_CATEGORIES, getCategoryMeta, INCOME_CATEGORIES } from './presets';
+import type { BillItem, BillType, CategoryId, IncomeFreq, IncomeItem, Lang, PresetName, ReminderItem, TransactionItem, TxType } from './types';
 import { CustomSelect, ModalSheet, NumberStepper } from './ui';
 
 export const OnboardingTourModal: React.FC<{
@@ -41,7 +43,7 @@ export const OnboardingTourModal: React.FC<{
 
         <div className="px-5 py-2">
           <div className="w-full rounded-2xl bg-[#F6EFE0] border border-sand/70 p-3 flex items-center justify-center overflow-hidden">
-            <TourScreenshotSVG stepIndex={step} />
+            <TourScreenshotSVG stepIndex={step === 1 ? 2 : step === 2 ? 1 : 0} />
           </div>
         </div>
 
@@ -99,15 +101,17 @@ export const OnboardingTourModal: React.FC<{
 
 export const QuickLogModal: React.FC<{
   open: boolean;
-  initialEnvelope: EnvelopeId;
+  initialType: TxType;
+  initialCategory?: CategoryId;
   editingTx: TransactionItem | null;
   defaultDate: string;
   lang: Lang;
   t: I18nDict;
   onClose: () => void;
-  onSubmit: (data: { id?: string; envelope: EnvelopeId; title: string; amount: number; date: string }) => void;
-}> = ({ open, initialEnvelope, editingTx, defaultDate, lang, t, onClose, onSubmit }) => {
-  const [envelope, setEnvelope] = useState<EnvelopeId>(initialEnvelope);
+  onSubmit: (data: { id?: string; type: TxType; category: CategoryId; title: string; amount: number; date: string }) => void;
+}> = ({ open, initialType, initialCategory, editingTx, defaultDate, lang, t, onClose, onSubmit }) => {
+  const [txType, setTxType] = useState<TxType>(initialType);
+  const [category, setCategory] = useState<CategoryId>('food');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(defaultDate);
@@ -116,57 +120,77 @@ export const QuickLogModal: React.FC<{
   useEffect(() => {
     if (!open) return;
     if (editingTx) {
-      setEnvelope(editingTx.envelope);
+      setTxType(editingTx.type);
+      setCategory(editingTx.category);
       setTitle(editingTx.title);
       setAmount(String(editingTx.amount));
       setDate(editingTx.date || defaultDate);
     } else {
-      setEnvelope(initialEnvelope);
+      setTxType(initialType);
+      setCategory(initialCategory || (initialType === 'income' ? 'salary' : 'food'));
       setTitle('');
       setAmount('');
       setDate(defaultDate);
     }
-  }, [open, editingTx, initialEnvelope, defaultDate]);
+  }, [open, editingTx, initialType, initialCategory, defaultDate]);
+
+  const categories = txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
+  const handleSwitchType = (nextType: TxType) => {
+    setTxType(nextType);
+    const list = nextType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    if (!list.some((c) => c.id === category)) {
+      setCategory(list[0].id);
+    }
+  };
 
   return (
     <ModalSheet open={open} onClose={onClose} title={editingTx ? t.editTxTitle : t.qlTitle}>
       <form
-        className="space-y-3"
+        className="space-y-3.5"
         onSubmit={(e) => {
           e.preventDefault();
           const num = parseFloat(amount);
-          if (!title.trim() || !num || num <= 0) return;
-          onSubmit({ id: editingTx?.id, envelope, title: title.trim(), amount: num, date });
+          if (!num || num <= 0) return;
+          const meta = getCategoryMeta(category);
+          const finalTitle = title.trim() || (isEn ? meta.labelEn : meta.labelTh);
+          onSubmit({ id: editingTx?.id, type: txType, category, title: finalTitle, amount: num, date });
         }}
       >
-        <CustomSelect
-          value={envelope}
-          onChange={setEnvelope}
-          options={[
-            { value: 'essentials', label: isEn ? 'Essentials' : 'ซองของใช้จำเป็น' },
-            { value: 'reserve', label: isEn ? 'Reserve Fund' : 'ซองเงินสำรอง' },
-            { value: 'daily', label: isEn ? 'Daily (over budget)' : 'ซองรายวัน (ใช้เกินงบ)' },
-            { value: 'extra_income', label: isEn ? 'Extra Income' : 'รายรับพิเศษ' },
-          ]}
-        />
-        <input
-          type="text"
-          required
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={isEn ? 'Entry title' : 'ชื่อรายการ'}
-          className="field w-full px-3.5 py-3 text-sm"
-        />
-        <div className="grid grid-cols-2 gap-3">
+        {/* Expense / Income Segmented Switch */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#FAF7F0] border border-sand/50">
+          <button
+            type="button"
+            onClick={() => handleSwitchType('expense')}
+            className={`py-2.5 rounded-xl text-xs font-extrabold transition ${
+              txType === 'expense' ? 'bg-orange text-white shadow-sm' : 'text-chestnut/70 hover:text-espresso'
+            }`}
+          >
+            {t.tabExpense}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchType('income')}
+            className={`py-2.5 rounded-xl text-xs font-extrabold transition ${
+              txType === 'income' ? 'bg-matcha text-white shadow-sm' : 'text-chestnut/70 hover:text-espresso'
+            }`}
+          >
+            {t.tabIncome}
+          </button>
+        </div>
+
+        {/* Amount + Date */}
+        <div className="grid grid-cols-2 gap-2.5">
           <input
             type="number"
             min="0.01"
             step="0.01"
             required
+            autoFocus
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            placeholder={isEn ? 'Amount' : 'จำนวนเงิน'}
-            className="field w-full px-3.5 py-3 text-sm tabular-nums font-bold"
+            placeholder={isEn ? 'Amount (฿)' : 'จำนวนเงิน (฿)'}
+            className="field w-full px-3.5 py-3 text-base tabular-nums font-extrabold"
           />
           <input
             type="date"
@@ -176,6 +200,8 @@ export const QuickLogModal: React.FC<{
             className="field w-full px-3.5 py-3 text-sm tabular-nums"
           />
         </div>
+
+        {/* Quick Amount Chips */}
         <div className="flex flex-wrap items-center gap-1.5" aria-label="Quick amounts">
           {[50, 100, 200, 500, 1000].map((v) => (
             <button
@@ -191,7 +217,49 @@ export const QuickLogModal: React.FC<{
             </button>
           ))}
         </div>
-        <button type="submit" className="w-full py-3.5 rounded-2xl bg-orange text-white text-sm font-extrabold active:scale-[0.98] transition">
+
+        {/* Category Picker Grid */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-chestnut/75">{t.categoryLabel}</div>
+          <div className="grid grid-cols-3 gap-2">
+            {categories.map((c) => {
+              const active = category === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategory(c.id)}
+                  className={`p-2 rounded-2xl border flex flex-col items-center gap-1 text-center transition active:scale-95 ${
+                    active
+                      ? txType === 'income'
+                        ? 'border-2 border-matcha bg-matcha/10 font-extrabold text-espresso'
+                        : 'border-2 border-orange bg-sunny/25 font-extrabold text-espresso'
+                      : 'border-sand/50 bg-[#FFFDF7] font-semibold text-chestnut/80 hover:border-sand'
+                  }`}
+                >
+                  <CategoryIconSVG id={c.id} className="w-8 h-8" />
+                  <span className="text-[11px] leading-tight line-clamp-1">{isEn ? c.labelEn : c.labelTh}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Optional Note */}
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={t.noteOptionalPlaceholder}
+          className="field w-full px-3.5 py-3 text-sm"
+        />
+
+        <button
+          type="submit"
+          className={`w-full py-3.5 rounded-2xl text-white text-sm font-extrabold active:scale-[0.98] transition ${
+            txType === 'income' ? 'bg-matcha' : 'bg-orange'
+          }`}
+        >
           {t.saveBtn}
         </button>
       </form>
@@ -201,33 +269,43 @@ export const QuickLogModal: React.FC<{
 
 export const IncomeModal: React.FC<{
   open: boolean;
+  editingIncome: IncomeItem | null;
   lang: Lang;
   t: I18nDict;
   onClose: () => void;
-  onSubmit: (data: { name: string; amount: number; freq: IncomeFreq }) => void;
-}> = ({ open, lang, t, onClose, onSubmit }) => {
+  onSubmit: (data: { id?: string; name: string; amount: number; freq: IncomeFreq }) => void;
+}> = ({ open, editingIncome, lang, t, onClose, onSubmit }) => {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [freq, setFreq] = useState<IncomeFreq>('monthly');
   const isEn = lang === 'en';
 
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    if (editingIncome) {
+      setName(editingIncome.name);
+      setAmount(String(editingIncome.amount));
+      setFreq(editingIncome.freq);
+    } else {
       setName('');
       setAmount('');
       setFreq('monthly');
     }
-  }, [open]);
+  }, [open, editingIncome]);
 
   return (
-    <ModalSheet open={open} onClose={onClose} title={t.addIncomeTitle}>
+    <ModalSheet
+      open={open}
+      onClose={onClose}
+      title={editingIncome ? (isEn ? 'Edit recurring income' : 'แก้ไขรายรับประจำ') : t.addIncomeTitle}
+    >
       <form
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
           const num = parseFloat(amount);
           if (!name.trim() || !num || num <= 0) return;
-          onSubmit({ name: name.trim(), amount: num, freq });
+          onSubmit({ id: editingIncome?.id, name: name.trim(), amount: num, freq });
         }}
       >
         <input
@@ -322,7 +400,7 @@ export const BillModal: React.FC<{
           required
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={isEn ? 'Bill name' : 'ชื่อรายการ'}
+          placeholder={isEn ? 'e.g. Rent, Wi-Fi, Phone installment' : 'เช่น ค่าห้อง, ค่าเน็ต, ผ่อนมือถือ'}
           className="field w-full px-3.5 py-3 text-sm"
         />
         <div className="grid grid-cols-2 gap-3">
@@ -340,19 +418,19 @@ export const BillModal: React.FC<{
             value={type}
             onChange={setType}
             options={[
-              { value: 'ongoing', label: isEn ? 'Monthly recurring' : 'ประจำทุกเดือน' },
-              { value: 'installment', label: isEn ? 'Installment plan' : 'ผ่อน (มีงวด)' },
+              { value: 'ongoing', label: isEn ? 'Monthly bill' : 'บิลประจำทุกเดือน' },
+              { value: 'installment', label: isEn ? 'Installment' : 'ผ่อนชำระ (มีงวด)' },
             ]}
           />
         </div>
         {type === 'installment' && (
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-chestnut/70 mb-1">{isEn ? 'Total months' : 'จำนวนงวด'}</label>
+              <label className="block text-xs font-bold text-chestnut/70 mb-1">{isEn ? 'Total months' : 'จำนวนงวดทั้งหมด'}</label>
               <NumberStepper value={totalMonths} onChange={setTotalMonths} min={1} max={120} />
             </div>
             <div>
-              <label className="block text-xs font-bold text-chestnut/70 mb-1">{isEn ? 'Already paid' : 'จ่ายแล้ว (งวด)'}</label>
+              <label className="block text-xs font-bold text-chestnut/70 mb-1">{isEn ? 'Already paid' : 'จ่ายไปแล้ว (งวด)'}</label>
               <NumberStepper value={paidBeforeBase} onChange={setPaidBeforeBase} min={0} max={120} />
             </div>
           </div>
@@ -551,6 +629,195 @@ export const InstallModal: React.FC<{
             </>
           )}
         </ol>
+      </div>
+    </ModalSheet>
+  );
+};
+
+export const DatePickerModal: React.FC<{
+  open: boolean;
+  viewYear: number;
+  viewMonth: number;
+  selectedDate: string;
+  lang: Lang;
+  onClose: () => void;
+  onSelectDate: (year: number, month: number, day: number) => void;
+  onJumpToday: () => void;
+}> = ({ open, viewYear, viewMonth, selectedDate, lang, onClose, onSelectDate, onJumpToday }) => {
+  const [pickYear, setPickYear] = useState(viewYear);
+  const [pickMonth, setPickMonth] = useState(viewMonth);
+  const [mode, setMode] = useState<'days' | 'months'>('days');
+  const isEn = lang === 'en';
+
+  useEffect(() => {
+    if (open) {
+      setPickYear(viewYear);
+      setPickMonth(viewMonth);
+      setMode('days');
+    }
+  }, [open, viewYear, viewMonth]);
+
+  const months = isEn ? EN_MONTHS : THAI_MONTHS;
+  const weekdays = isEn ? ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] : ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+  const firstDow = new Date(pickYear, pickMonth, 1).getDay();
+  const daysInMonth = new Date(pickYear, pickMonth + 1, 0).getDate();
+  const todayIso = localISO(new Date());
+  const displayYear = isEn ? String(pickYear) : `พ.ศ. ${pickYear + 543}`;
+
+  const cells: Array<number | null> = [];
+  for (let i = 0; i < firstDow; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const stepPickMonth = (delta: -1 | 1) => {
+    const next = new Date(pickYear, pickMonth + delta, 1);
+    setPickYear(next.getFullYear());
+    setPickMonth(next.getMonth());
+  };
+
+  return (
+    <ModalSheet open={open} onClose={onClose} title={isEn ? 'Select Date' : 'เลือกวันที่ เดือน ปี'}>
+      {/* Year & Month Switcher Bar */}
+      <div className="flex items-center justify-between gap-2 bg-[#FAF7F0] border border-sand/50 rounded-2xl p-1.5">
+        <button
+          type="button"
+          onClick={() => (mode === 'months' ? setPickYear((y) => y - 1) : stepPickMonth(-1))}
+          className="w-9 h-9 rounded-xl bg-white border border-sand/45 flex items-center justify-center text-espresso hover:border-orange active:scale-90 transition"
+          aria-label={mode === 'months' ? 'Previous year' : 'Previous month'}
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMode((m) => (m === 'days' ? 'months' : 'days'))}
+          className="flex-1 min-h-[36px] px-3 rounded-xl hover:bg-white text-sm font-extrabold text-espresso flex items-center justify-center gap-1.5 transition"
+        >
+          <span>{mode === 'days' ? `${months[pickMonth]} ${isEn ? pickYear : pickYear + 543}` : displayYear}</span>
+          <svg
+            className={`w-3.5 h-3.5 text-orange transition-transform ${mode === 'months' ? 'rotate-180' : ''}`}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (mode === 'months' ? setPickYear((y) => y + 1) : stepPickMonth(1))}
+          className="w-9 h-9 rounded-xl bg-white border border-sand/45 flex items-center justify-center text-espresso hover:border-orange active:scale-90 transition"
+          aria-label={mode === 'months' ? 'Next year' : 'Next month'}
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
+      </div>
+
+      {mode === 'months' ? (
+        <div className="space-y-3">
+          {/* Quick Year Chips */}
+          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+            {[pickYear - 2, pickYear - 1, pickYear, pickYear + 1, pickYear + 2].map((y) => (
+              <button
+                key={y}
+                type="button"
+                onClick={() => setPickYear(y)}
+                className={`min-h-[32px] px-3 rounded-full text-xs font-extrabold tabular-nums transition ${
+                  y === pickYear ? 'bg-espresso text-white' : 'bg-[#FAF7F0] border border-sand/50 text-espresso hover:border-orange'
+                }`}
+              >
+                {isEn ? y : y + 543}
+              </button>
+            ))}
+          </div>
+
+          {/* 12 Months Grid */}
+          <div className="grid grid-cols-4 gap-2">
+            {months.map((label, idx) => {
+              const active = idx === pickMonth;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setPickMonth(idx);
+                    setMode('days');
+                  }}
+                  className={`min-h-[42px] rounded-2xl text-xs font-extrabold transition active:scale-95 ${
+                    active
+                      ? 'bg-orange text-white shadow-sm'
+                      : 'bg-[#FAF7F0] border border-sand/45 text-espresso hover:border-orange'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {weekdays.map((wd) => (
+              <div key={wd} className="text-[11px] font-bold text-chestnut/60 py-1">
+                {wd}
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map((day, idx) => {
+              if (day === null) return <div key={`empty-${idx}`} className="h-10" />;
+              const iso = `${pickYear}-${String(pickMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+              const isSelected = iso === selectedDate;
+              const isToday = iso === todayIso;
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  onClick={() => onSelectDate(pickYear, pickMonth, day)}
+                  className={`h-10 rounded-xl text-xs font-extrabold tabular-nums flex flex-col items-center justify-center transition active:scale-90 ${
+                    isSelected
+                      ? 'bg-orange text-white shadow-sm'
+                      : isToday
+                        ? 'bg-sunny/45 text-espresso border border-orange/60'
+                        : 'text-espresso hover:bg-[#FAF7F0]'
+                  }`}
+                >
+                  <span>{day}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2.5 pt-1">
+        <button
+          type="button"
+          onClick={onJumpToday}
+          className="py-3 rounded-2xl bg-[#FAF7F0] border border-sand/60 text-xs font-extrabold text-espresso hover:border-orange active:scale-95 transition"
+        >
+          {isEn ? 'Jump to Today' : 'กลับไปวันนี้'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const safeDay = Math.min(
+              new Date(pickYear, pickMonth + 1, 0).getDate(),
+              /^\d{4}-\d{2}-\d{2}$/.test(selectedDate) ? Number(selectedDate.slice(8, 10)) : 1
+            );
+            onSelectDate(pickYear, pickMonth, safeDay);
+          }}
+          className="py-3 rounded-2xl bg-espresso text-white text-xs font-extrabold active:scale-95 transition"
+        >
+          {isEn ? 'Use this month' : 'เลือกเดือนนี้'}
+        </button>
       </div>
     </ModalSheet>
   );
